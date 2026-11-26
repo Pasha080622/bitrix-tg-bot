@@ -44,7 +44,7 @@ NAME_VARIANTS = {
     "влад":["владислав"],"владу":["владислав"],"влада":["владислав"],"владе":["владислав"],
     "владик":["владислав"],"владю":["владислав"],"владиславу":["владислав"],
     "владиславе":["владислав"],"владиславом":["владислав"],"владимиру":["владимир"],
-    "лёше":["алексей"],"леше":["алексей"],
+    "лёше":["алексей"],"леше":["алексей"],"алексею":["алексей"],
     "саше":["александр","александра"],
     "гоше":["георгий","гоша"],"николаю":["николай"],"артёму":["артём","артем"],
     "семёну":["семен","семён"],"антону":["антон"],"альбине":["альбина"],"елене":["елена"],
@@ -162,7 +162,14 @@ def apply_hint(pool, hint):
 def _prefer_team(pool):
     team_ids = {str(p["id"]) for p in _USERS["team"]}
     team = [p for p in pool if str(p["id"]) in team_ids]
-    return team or pool
+    if team:
+        return team
+    concert_roles = [
+        person for person in pool
+        if "конц" in _person_text(person["last"]).split()
+        or re.search(r"\bконцерт\w*\b", _person_text(person["pos"]))
+    ]
+    return concert_roles or pool
 
 def candidates(name_word, hint=None):
     names = {_person_text(n) for n in nominatives(name_word)}
