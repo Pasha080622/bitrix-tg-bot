@@ -14,7 +14,7 @@
   TG_TOKEN        — токен Telegram-бота
   CHAT_ID         — 254803890
 """
-import os, re, sys, json, time, base64, datetime, urllib.request, urllib.parse
+import os, re, sys, json, time, base64, datetime, urllib.request, urllib.parse, urllib.error
 
 BITRIX = os.environ["BITRIX_WEBHOOK"].rstrip("/") + "/"
 TG_TOKEN = os.environ["TG_TOKEN"]
@@ -59,16 +59,34 @@ def http(url, data=None, headers=None):
     req = urllib.request.Request(url, data=data, headers=headers or {})
     if data is not None and "Content-Type" not in (headers or {}):
         req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("Telegram HTTP %s" % e.code) from None
 
 def bx(method, params=None):
     """Вызов Битрикс REST через вебхук."""
     body = json.dumps(params or {}).encode()
     req = urllib.request.Request(BITRIX + method + ".json", data=body,
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            result = json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("Bitrix %s: HTTP %s" % (method, e.code)) from None
+    if result.get("error"):
+        raise RuntimeError("Bitrix %s: %s" % (method, result["error"]))
+    return result
+
+def error_text(exc):
+    """Короткая причина сбоя без URL вебхука и токенов."""
+    message = str(exc)
+    for secret in (BITRIX, BITRIX.rstrip("/"), TG_TOKEN):
+        if secret:
+            message = message.replace(secret, "[secret]")
+    message = re.sub(r"https?://[^\s]+", "[url]", message)
+    return (type(exc).__name__ + ": " + message)[:350]
 
 def bx_list(method, params):
     """Постраничный сбор (user.get / tasks.task.list)."""
@@ -618,14 +636,18 @@ def main():
             g["reply_src"] = rt.get("text"); g["reply_text"] = cap or ""
 
     # обрабатываем по порядку; каждый юнит сам себя подтверждает
+    had_errors = False
     for kind, obj in units:
         if kind == "cb":
             cidref = obj["update_id"]
             try:
                 _do_callback(obj)
             except Exception as e:
+                had_errors = True
+                reason = error_text(e)
+                print("ERROR callback update=%s %s" % (cidref, reason), file=sys.stderr)
                 try:
-                    send("⚠️ Не смог обработать нажатие. Повтори выбор.")
+                    send("⚠️ Не смог обработать нажатие. Причина: %s" % reason)
                     confirm(cidref)
                 except Exception:
                     print("FATAL cb", cidref, repr(e), file=sys.stderr)
@@ -634,12 +656,18 @@ def main():
             try:
                 _do_group(obj)
             except Exception as e:
+                had_errors = True
+                reason = error_text(e)
+                print("ERROR group update=%s %s" % (cid, reason), file=sys.stderr)
                 try:
-                    send("⚠️ Не смог обработать: «%s». Поставь вручную или повтори."
-                         % (str(obj.get("text", ""))[:80]))
+                    send("⚠️ Не смог обработать: «%s». Причина: %s\nПеред повтором проверь, не появилась ли задача в Битриксе."
+                         % (str(obj.get("text", ""))[:80], reason))
                     confirm(cid)
                 except Exception:
                     print("FATAL group", obj["ids"], repr(e), file=sys.stderr)
+
+    if had_errors:
+        raise SystemExit(1)
 
 if __name__ == "__main__":
     main()
