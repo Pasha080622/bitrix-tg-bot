@@ -433,8 +433,17 @@ def create_task(title, resp, who, deadline_iso, deadline_h, desc="", files=None)
         tid = res["result"]["task"]["id"]
     n = len(files or [])
     extra = ("\n📎 Вложений: %d" % n) if n else ""
-    send("✅ Задача создана: %s\nИсполнитель: %s\nДедлайн: %s%s\n%s"
-         % (title, who, deadline_h or "—", extra, task_link(tid)))
+    print("BOT task_created id=%s responsible=%s" % (tid, resp), file=sys.stderr)
+    try:
+        send("✅ Задача создана: %s\nИсполнитель: %s\nДедлайн: %s%s\n%s"
+             % (title, who, deadline_h or "—", extra, task_link(tid)))
+    except Exception as e:
+        # Объект уже создан. Ошибка уведомления не должна предлагать создать дубль.
+        print("ERROR task_notification id=%s %s" % (tid, error_text(e)), file=sys.stderr)
+        try:
+            send("✅ Задача создана.\n%s" % task_link(tid))
+        except Exception as retry_error:
+            print("ERROR task_notification_retry id=%s %s" % (tid, error_text(retry_error)), file=sys.stderr)
     return tid
 
 def question(name_word, cands, payload, update_id):
